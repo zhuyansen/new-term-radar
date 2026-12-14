@@ -32,6 +32,10 @@ A daily report of the names that are starting to surge in AI: new models, produc
 
 Built for people who make pages, posts or products around new terms: SEO for AI tool sites, newsletters, directories, anyone who wants to know about "Strata" or "Seedance" the day it appears. In the one case checked so far, Strata, the radar named it three days before its rise in DataForSEO Trends ([what we measured](#what-we-measured-and-what-we-have-not)).
 
+## Hosted service
+
+Prefer not to run it yourself? A hosted version of this radar runs at [newtermradar.com](https://newtermradar.com): the daily public term board, trend scoring with the evidence links, watchlists, sitemap change monitoring, and a multi-language UI (40 locales). The CLI in this repo stays fully open source under MIT.
+
 ## Why
 
 A new name leaves a trail, in this order:
