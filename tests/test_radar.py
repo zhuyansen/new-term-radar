@@ -1352,6 +1352,25 @@ def _history_page(items, token):
     return {"h": {"tasks": [{"status_code": 20000, "result": [{"items": items, "search_after_token": token}]}]}}
 
 
+@pytest.mark.parametrize("step", ["pull", "update", "sort"])
+def test_history_cli_respects_zero_budget(step, tmp_path, monkeypatch, capsys):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text('{"sellers": {"model": "gpt-4.1-mini"}}')
+    db = seller_history.connect(tmp_path)
+    with db:
+        db.execute("INSERT INTO sites (platform, host, pays, title) VALUES ('stripe', 'captions-demo.app', 1, 'Live captions')")
+    db.close()
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail(f"history {step} attempted a paid call with a zero budget")
+
+    monkeypatch.setattr(seller_history.backend, "call", unexpected_call)
+    monkeypatch.setattr(seller_history.backend, "chat", unexpected_call)
+    assert cli.main(["history", step, "--platform", "stripe", "--max-usd", "0", "--config", str(cfg_path),
+                     "--state", str(tmp_path), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["cost_micros"] == 0
+
+
 def test_history_pulls_every_page_and_picks_up_where_it_stopped(tmp_path, monkeypatch):
     monkeypatch.setattr(seller_history, "PAGE", 2)
     item = lambda d, url, day: {"domain_from": d, "url_from": f"https://{d}/", "url_to": url, "first_seen": f"{day} 08:00:00 +00:00",  # noqa: E731
