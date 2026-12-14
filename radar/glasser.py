@@ -19,6 +19,7 @@ call $0.001. A Run that finds nothing is billed like one that does; a task the p
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -167,7 +168,15 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise GlasserError("Glasser redirect refused: the key stays on api.glasser.ai")
 
 
+class _HttpsRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise GlasserError("Glasser response_file redirect to non-https refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 _OPENER = urllib.request.build_opener(_NoRedirect())
+_FILE_OPENER = urllib.request.build_opener(_HttpsRedirect())
 
 
 def key() -> str:
@@ -265,6 +274,44 @@ def _charge(run: dict) -> int:
         raise GlasserError(f"Run {run.get('id')}: no readable charge_usd") from None
 
 
+def _read_response_file(run: dict) -> dict:
+    """Fetch a Run's offloaded output from its signed response_file.download_url without any Authorization header."""
+    rf = run.get("response_file") or {}
+    state = rf.get("state")
+    if state and state != "available":
+        raise GlasserError(f"Run {run.get('id')}: response_file is {state}")
+    url = str(rf.get("download_url") or "").strip()
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise GlasserError(f"Run {run.get('id')}: response_file has no https download_url")
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA}, method="GET")
+    raw = b""
+    for attempt in range(2):
+        try:
+            with _FILE_OPENER.open(req, timeout=TIMEOUT) as res:
+                raw = res.read()
+            break
+        except urllib.error.HTTPError as exc:
+            if attempt == 0 and (exc.code == 429 or exc.code >= 500):
+                time.sleep(POLL_SECONDS)
+                continue
+            raise GlasserError(f"Run {run.get('id')}: response_file HTTP {exc.code}") from None
+        except OSError as exc:
+            if attempt == 0:
+                time.sleep(POLL_SECONDS)
+                continue
+            raise GlasserError(f"Run {run.get('id')}: response_file {type(exc).__name__}") from None
+    expected = str(rf.get("sha256") or "").strip().lower()
+    if expected and hashlib.sha256(raw).hexdigest() != expected:
+        raise GlasserError(f"Run {run.get('id')}: response_file sha256 mismatch")
+    try:
+        answer = json.loads(raw)
+    except ValueError as exc:
+        raise GlasserError(f"Run {run.get('id')}: response_file {type(exc).__name__}") from None
+    if not isinstance(answer, dict):
+        raise GlasserError(f"Run {run.get('id')}: response_file is not a JSON object")
+    return answer
+
+
 def run(provider: str, endpoint: str, version: int, task: dict) -> tuple[dict, int]:
     """One Run: (the provider's own answer, cost in micro-USD). A DataForSEO task the provider refused (not
     billed) comes back as its answer, as AIsa gives it; a Run that failed or a provider error raises."""
@@ -279,6 +326,9 @@ def run(provider: str, endpoint: str, version: int, task: dict) -> tuple[dict, i
         raise GlasserError(f"Run {done.get('id')}: {provider} answered HTTP {status}"
                            + (f" ({str(provider_answer.get('error'))[:120]})" if provider_answer.get("error") else ""))
     output = done.get("output")
+    if output is None and isinstance(done.get("response_file"), dict):
+        if done["response_file"].get("body_field", "output") == "output":
+            output = _read_response_file(done)
     if not isinstance(output, dict):
         output = provider_answer.get("error") if isinstance(provider_answer.get("error"), dict) else {}
     return output, _charge(done)

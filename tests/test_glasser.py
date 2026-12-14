@@ -259,6 +259,55 @@ def test_no_result_is_an_answer_and_billed_and_a_refused_task_comes_back_as_aisa
     assert sent[1][3]["search_after_token"] == "t1"
 
 
+def test_an_offloaded_response_file_is_fetched_without_the_key_and_its_sha256_checked(monkeypatch):
+    import hashlib
+    monkeypatch.setenv("GLASSER_API_KEY", "gl_secret")
+    payload = dfs([{"items": [{"url_from": "https://ship.example/", "url_to": "https://checkout.stripe.com/c/pay/1",
+                               "domain_from": "ship.example", "first_seen": "2026-12-10 00:00:00 +00:00"}],
+                    "items_count": 1, "total_count": 1, "search_after_token": "tok_2"}])
+    raw = json.dumps(payload).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    signed_url = "https://storage.googleapis.com/glasser-response-files-prod/run_big.json?X-Goog-Signature=sig_secret"
+    offloaded = dict(run_of("COMPLETED", None, charge="0.06", run_id="run_big"), response_file={
+        "body_field": "output", "state": "available", "download_url": signed_url,
+        "bytes": len(raw), "sha256": digest, "content_type": "application/json",
+    })
+    file_reqs = []
+    tries = iter([urllib.error.URLError("transient reset"), io.BytesIO(raw)])
+
+    def open_file(req, timeout):
+        file_reqs.append(req)
+        ans = next(tries)
+        if isinstance(ans, Exception):
+            raise ans
+        return ans
+
+    stub_runs(monkeypatch, offloaded)
+    monkeypatch.setattr(glasser._FILE_OPENER, "open", open_file)
+    items, next_tok, cost, err = seller_history.page("stripe", "")
+    assert err == "" and next_tok == "tok_2" and cost == 60000 and len(items) == 1
+    assert len(file_reqs) == 2 and all(not r.has_header("Authorization") for r in file_reqs)
+
+    # Bad sha256 raises GlasserError rather than ingesting corrupted output
+    bad_hash = dict(offloaded, response_file=dict(offloaded["response_file"], sha256="0" * 64))
+    stub_runs(monkeypatch, bad_hash)
+    monkeypatch.setattr(glasser._FILE_OPENER, "open", lambda req, timeout: io.BytesIO(raw))
+    with pytest.raises(glasser.GlasserError, match="sha256 mismatch"):
+        seller_history.page("stripe", "")
+
+    # Signed GCS query string is never leaked on HTTP failure, and non-https URLs are refused
+    stub_runs(monkeypatch, offloaded)
+    monkeypatch.setattr(glasser._FILE_OPENER, "open", refusing(403, {}))
+    with pytest.raises(glasser.GlasserError) as exc:
+        seller_history.page("stripe", "")
+    assert "response_file HTTP 403" in str(exc.value) and "sig_secret" not in str(exc.value) and "gl_secret" not in str(exc.value)
+
+    non_https = dict(offloaded, response_file=dict(offloaded["response_file"], download_url="http://storage.googleapis.com/x"))
+    stub_runs(monkeypatch, non_https)
+    with pytest.raises(glasser.GlasserError, match="no https download_url"):
+        seller_history.page("stripe", "")
+
+
 def test_charges_are_read_as_exact_decimals():
     for usd, micros in (("0.024036", 24036), ("0.0012", 1200), ("0.00188", 1880), ("0.09", 90000), ("0.00", 0), (0.004, 4000)):
         assert glasser._charge({"charge_usd": usd}) == micros
