@@ -20,6 +20,7 @@ call $0.001. A Run that finds nothing is billed like one that does; a task the p
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -210,7 +211,7 @@ def _request(url: str, body: dict | None = None, request_id: str = "") -> dict:
     except urllib.error.HTTPError as exc:
         reason, wait = _reason(exc)
         raise _Refused(f"Glasser HTTP {exc.code}: {reason}", exc.code, wait) from None
-    except (OSError, ValueError) as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         raise _Refused(f"Glasser {type(exc).__name__}; the Run may still have been billed", 0) from None
     if not isinstance(answer, dict) or answer.get("error"):
         raise GlasserError(f"Glasser error: {str((answer or {}).get('error'))[:160]}")
@@ -285,18 +286,18 @@ def _read_response_file(run: dict) -> dict:
         raise GlasserError(f"Run {run.get('id')}: response_file has no https download_url")
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": UA}, method="GET")
     raw = b""
-    for attempt in range(2):
+    for attempt in range(3):
         try:
             with _FILE_OPENER.open(req, timeout=TIMEOUT) as res:
                 raw = res.read()
             break
         except urllib.error.HTTPError as exc:
-            if attempt == 0 and (exc.code == 429 or exc.code >= 500):
+            if attempt < 2 and (exc.code == 429 or exc.code >= 500):
                 time.sleep(POLL_SECONDS)
                 continue
             raise GlasserError(f"Run {run.get('id')}: response_file HTTP {exc.code}") from None
-        except OSError as exc:
-            if attempt == 0:
+        except (OSError, http.client.HTTPException) as exc:
+            if attempt < 2:
                 time.sleep(POLL_SECONDS)
                 continue
             raise GlasserError(f"Run {run.get('id')}: response_file {type(exc).__name__}") from None

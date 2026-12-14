@@ -261,6 +261,7 @@ def test_no_result_is_an_answer_and_billed_and_a_refused_task_comes_back_as_aisa
 
 def test_an_offloaded_response_file_is_fetched_without_the_key_and_its_sha256_checked(monkeypatch):
     import hashlib
+    import http.client
     monkeypatch.setenv("GLASSER_API_KEY", "gl_secret")
     payload = dfs([{"items": [{"url_from": "https://ship.example/", "url_to": "https://checkout.stripe.com/c/pay/1",
                                "domain_from": "ship.example", "first_seen": "2026-12-10 00:00:00 +00:00"}],
@@ -273,7 +274,7 @@ def test_an_offloaded_response_file_is_fetched_without_the_key_and_its_sha256_ch
         "bytes": len(raw), "sha256": digest, "content_type": "application/json",
     })
     file_reqs = []
-    tries = iter([urllib.error.URLError("transient reset"), io.BytesIO(raw)])
+    tries = iter([urllib.error.URLError("transient reset"), http.client.IncompleteRead(b"{", 10), io.BytesIO(raw)])
 
     def open_file(req, timeout):
         file_reqs.append(req)
@@ -286,7 +287,7 @@ def test_an_offloaded_response_file_is_fetched_without_the_key_and_its_sha256_ch
     monkeypatch.setattr(glasser._FILE_OPENER, "open", open_file)
     items, next_tok, cost, err = seller_history.page("stripe", "")
     assert err == "" and next_tok == "tok_2" and cost == 60000 and len(items) == 1
-    assert len(file_reqs) == 2 and all(not r.has_header("Authorization") for r in file_reqs)
+    assert len(file_reqs) == 3 and all(not r.has_header("Authorization") for r in file_reqs)
 
     # Bad sha256 raises GlasserError rather than ingesting corrupted output
     bad_hash = dict(offloaded, response_file=dict(offloaded["response_file"], sha256="0" * 64))
