@@ -56,17 +56,20 @@ def _query(access: str, site: str, start: date, end: date, dimensions: list[str]
     if filters:
         body["dimensionFilterGroups"] = [{"filters": filters}]
     url = f"https://www.googleapis.com/webmasters/v3/sites/{urllib.parse.quote(site, safe='')}/searchAnalytics/query"
-    rows = []
+    by_key = {}
     while True:
         req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
             "Authorization": f"Bearer {access}", "Content-Type": "application/json", "User-Agent": UA})
         with urllib.request.urlopen(req, timeout=60) as res:
             page = json.load(res).get("rows", [])
-        rows.extend({**dict(zip(dimensions, r["keys"])), "impressions": int(r["impressions"]), "clicks": int(r["clicks"]),
-                     "position": round(float(r.get("position") or 0), 1)}
-                    for r in page if not _OPERATOR.search(r["keys"][0]))
+        for r in page:
+            key = tuple(r["keys"])
+            if key in by_key or _OPERATOR.search(key[0]):
+                continue
+            by_key[key] = {**dict(zip(dimensions, key)), "impressions": int(r["impressions"]), "clicks": int(r["clicks"]),
+                           "position": round(float(r.get("position") or 0), 1)}
         if len(page) < ROW_LIMIT:
-            return rows
+            return list(by_key.values())
         body["startRow"] = body.get("startRow", 0) + len(page)
 
 

@@ -266,26 +266,25 @@ def test_gsc_keeps_queries_the_earlier_window_never_saw():
     assert fresh == [{"query": "hyperframes skill", "impressions": 7, "clicks": 1, "page": "/a"}]
 
 
-def test_gsc_checks_later_history_pages_before_reporting_new_queries(cfg, monkeypatch):
+def test_gsc_counts_each_query_page_once_across_overlapping_results(cfg, monkeypatch):
     cfg["gsc"] = {"site": "sc-domain:example.com"}
     monkeypatch.setattr(gsc, "_token", lambda c: "token")
     monkeypatch.setattr(gsc, "ROW_LIMIT", 2)
+    recent = [["fresh", "/a"], ["known", "/page"], ["fresh", "/a"], ["other", "/page"], ["fresh", "/b"]]
+    history = [["site:example.com"], ["other"], ["known"]]
     offsets = []
 
     def request(req, timeout):
         body = json.loads(req.data)
-        if body["dimensions"] == ["query", "page"]:
-            keys = [["known", "/page"]]
-        else:
-            offset = body.get("startRow", 0)
-            offsets.append(offset)
-            keys = [["site:example.com"], ["other"], ["known"]][offset:offset + body["rowLimit"]]
-        rows = [{"keys": k, "impressions": 10, "clicks": 1} for k in keys]
+        keys = recent if body["dimensions"] == ["query", "page"] else history
+        offset = body.get("startRow", 0)
+        offsets.append(offset)
+        rows = [{"keys": k, "impressions": 10, "clicks": 1} for k in keys[offset:offset + body["rowLimit"]]]
         return BytesIO(json.dumps({"rows": rows}).encode())
 
     monkeypatch.setattr(gsc.urllib.request, "urlopen", request)
-    assert gsc.gsc_new(cfg)["queries"] == []
-    assert offsets == [0, 2]
+    assert gsc.gsc_new(cfg)["queries"] == [{"query": "fresh", "impressions": 20, "clicks": 2, "page": "/a"}]
+    assert offsets == [0, 2, 4, 0, 2]
 
 
 def test_gsc_is_off_without_a_site(cfg):
