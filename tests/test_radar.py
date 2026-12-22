@@ -3,6 +3,7 @@ the review's verdict, the reports. Network calls are not exercised here."""
 import json
 import re
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -263,6 +264,28 @@ def test_gsc_keeps_queries_the_earlier_window_never_saw():
               {"query": "ppt skill", "page": "/c", "impressions": 90, "clicks": 9}]
     fresh = gsc.fresh_queries(recent, [{"query": "ppt skill"}])
     assert fresh == [{"query": "hyperframes skill", "impressions": 7, "clicks": 1, "page": "/a"}]
+
+
+def test_gsc_checks_later_history_pages_before_reporting_new_queries(cfg, monkeypatch):
+    cfg["gsc"] = {"site": "sc-domain:example.com"}
+    monkeypatch.setattr(gsc, "_token", lambda c: "token")
+    monkeypatch.setattr(gsc, "ROW_LIMIT", 2)
+    offsets = []
+
+    def request(req, timeout):
+        body = json.loads(req.data)
+        if body["dimensions"] == ["query", "page"]:
+            keys = [["known", "/page"]]
+        else:
+            offset = body.get("startRow", 0)
+            offsets.append(offset)
+            keys = [["site:example.com"], ["other"], ["known"]][offset:offset + body["rowLimit"]]
+        rows = [{"keys": k, "impressions": 10, "clicks": 1} for k in keys]
+        return BytesIO(json.dumps({"rows": rows}).encode())
+
+    monkeypatch.setattr(gsc.urllib.request, "urlopen", request)
+    assert gsc.gsc_new(cfg)["queries"] == []
+    assert offsets == [0, 2]
 
 
 def test_gsc_is_off_without_a_site(cfg):
