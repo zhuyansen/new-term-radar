@@ -56,13 +56,21 @@ def _query(access: str, site: str, start: date, end: date, dimensions: list[str]
     if filters:
         body["dimensionFilterGroups"] = [{"filters": filters}]
     url = f"https://www.googleapis.com/webmasters/v3/sites/{urllib.parse.quote(site, safe='')}/searchAnalytics/query"
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
-        "Authorization": f"Bearer {access}", "Content-Type": "application/json", "User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as res:
-        rows = json.load(res).get("rows", [])
-    return [{**dict(zip(dimensions, r["keys"])), "impressions": int(r["impressions"]), "clicks": int(r["clicks"]),
-             "position": round(float(r.get("position") or 0), 1)}
-            for r in rows if not _OPERATOR.search(r["keys"][0])]
+    by_key = {}
+    while True:
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
+            "Authorization": f"Bearer {access}", "Content-Type": "application/json", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60) as res:
+            page = json.load(res).get("rows", [])
+        for r in page:
+            key = tuple(r["keys"])
+            if key in by_key or _OPERATOR.search(key[0]):
+                continue
+            by_key[key] = {**dict(zip(dimensions, key)), "impressions": int(r["impressions"]), "clicks": int(r["clicks"]),
+                           "position": round(float(r.get("position") or 0), 1)}
+        if len(page) < ROW_LIMIT:
+            return list(by_key.values())
+        body["startRow"] = body.get("startRow", 0) + len(page)
 
 
 def _re2(text: str) -> str:
@@ -72,7 +80,7 @@ def _re2(text: str) -> str:
 
 def positions(cfg: dict, phrases: list[str], today: date, days: int = 28) -> dict[str, dict]:
     """{query: {"position", "impressions", "clicks", "page"}} for these exact queries over the last
-    `days` days, all countries and devices, in one call. A query on several of your pages is
+    `days` days, all countries and devices, with one query filter. A query on several of your pages is
     read on the one with the most impressions; impressions and clicks are the query's total."""
     access = _token(cfg)
     end = today - timedelta(days=LAG_DAYS)

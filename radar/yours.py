@@ -6,7 +6,7 @@ domain of the Search Console property in `gsc.site`) in two places, neither boug
 - the page-one check's ten results (radar/competition.py; US desktop by default): your
   position there and the page;
 - Search Console, when `gsc` is set: your average position, impressions and clicks for the
-  exact query over the last `days` days, all countries and devices, one call for all the rows.
+  exact query over the last `days` days, all countries and devices, one query filter for all the rows.
 
 The action follows: on page one by either = update that page; on pages two or three in Search
 Console (an average of IMPROVE_MAX or better) = improve that page; otherwise a new page. A page
