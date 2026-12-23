@@ -1600,6 +1600,25 @@ def test_money_finds_the_owners_other_sites_and_new_advertisers(cfg, tmp_path, m
     assert "tooldirdemo.ai (AdSense pub-42): coloringdemo.ai, lyricsdemo.io" in text
 
 
+def test_money_reports_the_first_advertiser_after_an_empty_snapshot(cfg, tmp_path, monkeypatch):
+    cfg["money"]["ad_terms"] = ["ai headshot"]
+    monkeypatch.setattr(money.goanyapi, "key", lambda: "k")
+    ads = iter([[], ["Headshot Pro"], ["Headshot Pro"]])
+    monkeypatch.setattr(money.goanyapi, "advertisers", lambda term: (next(ads), 4000))
+
+    assert money.money(cfg, tmp_path, [])["advertisers"] == []
+    assert money.money(cfg, tmp_path, [])["advertisers"] == [{"term": "ai headshot", "advertisers": ["Headshot Pro"]}]
+    assert money.money(cfg, tmp_path, [])["advertisers"] == []
+
+
+def test_money_failed_lookup_does_not_set_the_advertiser_baseline(cfg, tmp_path, monkeypatch):
+    cfg["money"]["ad_terms"] = ["ai headshot"]
+    monkeypatch.setattr(money.goanyapi, "key", lambda: "k")
+    assert money.money(cfg, tmp_path, [])["errors"]  # the default stub blocks the call
+    monkeypatch.setattr(money.goanyapi, "advertisers", lambda term: (["Headshot Pro"], 4000))
+    assert money.money(cfg, tmp_path, [])["advertisers"] == []
+
+
 def test_builders_keep_the_badge_and_leave_posts_about_the_tool(cfg, tmp_path, monkeypatch):
     cfg["builders"]["platforms"] = ["lovable", "beehiiv"]
     rows = {"lovable.dev": [("formdemo.app", "https://lovable.dev/projects/lovp_1", "Edit with"),

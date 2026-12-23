@@ -65,10 +65,13 @@ def new_advertisers(c: dict, seen: dict[str, str], today: str) -> tuple[list[dic
             errors.append(f"ads {term}: {exc}")
             continue
         cost += spent
-        first = not any(k.startswith(f"ad:{term}:") for k in seen)
-        fresh = [n for n in names if f"ad:{term}:{n.lower()}" not in seen]
+        prefix = f"ad:{term}:"
+        first = not any(k.startswith(prefix) for k in seen)
+        if first and not names:
+            seen[prefix] = today  # an empty first snapshot still establishes a baseline
+        fresh = [n for n in names if f"{prefix}{n.lower()}" not in seen]
         for n in fresh:
-            seen[f"ad:{term}:{n.lower()}"] = today
+            seen[f"{prefix}{n.lower()}"] = today
         if fresh and not first:
             rows.append({"term": term, "advertisers": fresh})
     return rows, cost, errors
