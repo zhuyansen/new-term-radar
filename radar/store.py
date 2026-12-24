@@ -116,7 +116,7 @@ def summary(conn: sqlite3.Connection, today: date | None = None) -> dict:
 
 def leads(conn: sqlite3.Connection, days: int = 7, today: date | None = None) -> list[dict]:
     """Leads seen in the last `days` days, newest first, with their review verdict when there is one."""
-    since = ((today or date.today()) - timedelta(days=days)).isoformat()
+    since = ((today or date.today()) - timedelta(days=days - 1)).isoformat()
     rows = conn.execute("SELECT term, first_seen, last_seen, signals, notes, named, variants, verdict, lead_days FROM leads "
                         "WHERE last_seen >= ? ORDER BY last_seen DESC, first_seen DESC, term", (since,)).fetchall()
     return [{"term": t, "first_seen": f, "last_seen": l, "signals": json.loads(k), "note": (json.loads(n) or [""])[-1],
