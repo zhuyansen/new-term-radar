@@ -846,6 +846,15 @@ def test_keywords_on_request_reads_every_name_now_and_leaves_the_record_alone(cf
     assert len(many["names"]) == usecases.ASKED_MAX
 
 
+def test_leads_counts_today_as_the_first_day(tmp_path):
+    conn = store.connect(tmp_path)
+    today = date(2026, 1, 3)
+    for age in (0, 1, 6, 7):
+        store.record(conn, [_lead(f"term {age}", ["breakout"])], today - timedelta(days=age))
+    assert [r["term"] for r in store.leads(conn, 1, today)] == ["term 0"]
+    assert [r["term"] for r in store.leads(conn, 7, today)] == ["term 0", "term 1", "term 6"]
+
+
 def test_leads_command_lists_what_was_kept(tmp_path, capsys):
     conn = store.connect(tmp_path)
     store.record(conn, [_lead("strata", ["breakout"], named=0.9)], date.today() - timedelta(days=2))
